@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feedback &amp; Certificate</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#f3f4f8;margin:0;padding:16px;color:#1b1d2a}
+.card{max-width:480px;margin:0 auto 14px;background:#fff;border-radius:14px;padding:20px;box-shadow:0 2px 12px #0001}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 4px}.sub{color:#667;font-size:14px;margin:0 0 10px}
+label{display:block;font-size:13px;margin:12px 0 4px;color:#445}
+input,textarea{width:100%;padding:11px;border:1px solid #ccd;border-radius:8px;font-size:16px;font-family:inherit}
+button,a.btn{display:block;width:100%;padding:13px;border:0;border-radius:10px;background:#3b4cca;color:#fff;font-size:16px;margin-top:14px;cursor:pointer;text-align:center;text-decoration:none}
+button.alt{background:#e8eaf6;color:#3b4cca}
+.stars{display:flex;gap:6px}.stars span{font-size:34px;cursor:pointer;color:#ccd;user-select:none;line-height:1}.stars span.on{color:#f5a623}
+.tag{display:inline-block;font-size:12px;background:#eef;border-radius:6px;padding:2px 8px;margin-bottom:6px}
+.err{background:#fde8e8;color:#a11;padding:10px;border-radius:8px;margin-top:10px;font-size:14px}
+.ok{background:#e6f6ec;color:#147a3f;padding:10px;border-radius:8px;margin-top:10px;font-size:14px}
+.mute{opacity:.55}.hide{display:none}
+</style></head><body>
+
+<div class="card hide" id="find">
+  <h1>Feedback &amp; certificate</h1>
+  <p class="sub">Enter the roll number and phone you registered with.</p>
+  <label>Roll number</label><input id="roll"><label>Phone</label><input id="phone" type="tel">
+  <div class="err hide" id="ferr"></div>
+  <button id="fgo">Continue</button>
+</div>
+
+<div id="main" class="hide">
+  <div class="card"><h1 id="hi"></h1><p class="sub" id="req"></p></div>
+  <div id="list"></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let T=new URLSearchParams(location.search).get('t');
+const draft={};
+
+function stars(id,key){
+  return `<label>${esc(key.label)}</label><div class="stars" data-w="${esc(id)}" data-k="${esc(key.k)}">`+
+    [1,2,3,4,5].map(n=>`<span data-n="${n}">&#9733;</span>`).join('')+`</div>`;
+}
+document.addEventListener('click',e=>{
+  const s=e.target.closest('.stars span');if(!s)return;
+  const box=s.parentElement,n=+s.dataset.n;
+  (draft[box.dataset.w]=draft[box.dataset.w]||{})[box.dataset.k]=n;
+  [...box.children].forEach((x,i)=>x.classList.toggle('on',i<n));
+});
+
+async function load(){
+  const r=await fetch('/api/my?t='+encodeURIComponent(T));
+  if(!r.ok){T=null;$('find').classList.remove('hide');return}
+  const d=await r.json();
+  $('find').classList.add('hide');$('main').classList.remove('hide');
+  $('hi').textContent='Hi '+d.name;
+  $('req').textContent=d.requires_feedback?'Rate each workshop you attended to unlock its certificate.':'Download your certificates below.';
+  $('list').innerHTML=d.workshops.map(w=>{
+    const wid=esc(w.id);
+    const head=`<span class="tag">${esc(w.session)}</span><h2>${esc(w.name)}</h2>`;
+    if(!w.attended)return `<div class="card mute">${head}<p class="sub">No entry recorded for this workshop.</p></div>`;
+    let body='';
+    if(!w.feedback_done){
+      body=`<p class="sub">How was it?</p>`+
+        stars(w.id,{k:'overall',label:'Overall'})+stars(w.id,{k:'content',label:'Content & usefulness'})+stars(w.id,{k:'speaker',label:'Trainer / delivery'})+
+        `<label>What did you like?</label><textarea id="l_${wid}" rows="2"></textarea>
+         <label>What could be better?</label><textarea id="i_${wid}" rows="2"></textarea>
+         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="r_${wid}" style="width:auto"> I'd recommend this workshop</label>
+         <div class="err hide" id="e_${wid}"></div>
+         <button onclick="send('${wid}')">Submit feedback</button>`;
+    }else body=`<div class="ok">Thanks for your feedback!</div>`;
+    if(w.cert==='ok')body+=`<a class="btn" href="/certificate/${encodeURIComponent(T)}/${encodeURIComponent(w.id)}.pdf" target="_blank">Download certificate (PDF)</a>`;
+    else if(w.cert==='closed')body+=`<p class="sub" style="margin-top:10px">Certificates aren't open yet. Please check back later.</p>`;
+    else if(w.cert==='need_feedback')body+=`<p class="sub" style="margin-top:10px">Your certificate unlocks after you submit feedback.</p>`;
+    return `<div class="card">${head}${body}</div>`;
+  }).join('');
+}
+
+async function send(wid){
+  const g=draft[wid]||{},er=$('e_'+wid);er.classList.add('hide');
+  const r=await fetch('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    token:T,workshop_id:wid,overall:g.overall,content:g.content,speaker:g.speaker,
+    liked:$('l_'+wid).value,improve:$('i_'+wid).value,recommend:$('r_'+wid).checked})});
+  const j=await r.json();
+  if(!r.ok){er.textContent=j.detail;er.classList.remove('hide');return}
+  load();
+}
+
+$('fgo').onclick=async()=>{
+  const r=await fetch('/api/retrieve',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({roll:$('roll').value,phone:$('phone').value})});
+  const j=await r.json();
+  if(!r.ok){$('ferr').textContent=j.detail;$('ferr').classList.remove('hide');return}
+  T=j.token;load();
+};
+if(T)load();else $('find').classList.remove('hide');
+</script></body></html>

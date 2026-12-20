@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fest Admin</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#f3f4f8;margin:0;padding:16px;color:#1b1d2a}
+.wrap{max-width:760px;margin:0 auto}.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 2px 8px #0001}
+input[type=text],input[type=number]{width:100%}
+input,button{padding:10px;border-radius:8px;border:1px solid #ccd;font-size:15px}button{background:#3b4cca;color:#fff;border:0;cursor:pointer}
+.bar{background:#e4e7f5;border-radius:6px;height:12px;overflow:hidden;margin:4px 0}.bar i{display:block;height:100%;background:#3b4cca}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #eee;flex-wrap:wrap}
+select{padding:8px}.hide{display:none}
+</style></head><body><div class="wrap">
+<div class="card" id="login"><h2>Admin</h2><input id="pin" type="password" placeholder="Admin PIN"> <button onclick="go()">Open</button></div>
+<div class="hide" id="main">
+  <div class="card"><h2>Live status <small id="tot"></small></h2><div id="stats"></div>
+    <a href="#" id="exp" onclick="dlCsv('/api/export','fest_report.csv');return false">Download full report (CSV)</a></div>
+  <div class="card"><h2>Edit workshops</h2>
+    <p style="font-size:13px;color:#667;margin:0 0 8px">Rename a workshop (e.g. AI &rarr; Blockchain), move it between FN and AN, or change its seats. Students' passes update automatically.</p>
+    <div id="edit"></div>
+    <label style="font-size:14px"><input type="checkbox" id="notify" checked> Email affected students about the change</label>
+    <div class="row"><span>Swap sessions of
+      <select id="sa"></select> and <select id="sb"></select></span><button onclick="swap()">Swap FN &harr; AN</button></div>
+  </div>
+  <div class="card"><h2>Feedback results</h2><div id="fb"></div>
+    <a href="#" id="fbx" onclick="dlCsv('/api/admin/feedback.csv','feedback.csv');return false">Download all feedback (CSV)</a>
+    <div class="row"><span style="font-size:13px;color:#667">Email everyone who attended and hasn't given feedback</span>
+      <button onclick="mailFb()">Send feedback links</button></div></div>
+  <div class="card"><h2>Certificates &amp; feedback settings</h2>
+    <div class="row"><span>Certificates open for download</span><input type="checkbox" id="st_cert_open"></div>
+    <div class="row"><span>Require feedback before certificate</span><input type="checkbox" id="st_cert_requires_feedback"></div>
+    <label>Fest name (on certificate)</label><input type="text" id="st_fest_name">
+    <label>College name</label><input type="text" id="st_college">
+    <label>Signatory name</label><input type="text" id="st_signatory">
+    <label>Signatory title</label><input type="text" id="st_signatory_title">
+    <label>Public address for email links (optional, e.g. https://fest.mycollege.edu)</label><input type="text" id="st_public_url">
+    <div class="row"><button onclick="saveSt()">Save settings</button>
+      <button onclick="mailCerts()">Email certificates to all eligible</button></div></div>
+  <div class="card"><h2>Find student (lost phone / damaged QR)</h2>
+    <input id="q" placeholder="Roll no, name or phone" style="width:70%"> <button onclick="find()">Search</button>
+    <div id="res"></div></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);let PIN='';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const H=()=>({'X-Pin':PIN,'Content-Type':'application/json'});
+async function dlCsv(url,name){
+  const r=await fetch(url,{headers:{'X-Pin':PIN}});if(!r.ok)return alert('Download failed');
+  const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+async function go(){PIN=$('pin').value;const r=await fetch('/api/stats',{headers:H()});
+  if(!r.ok)return alert('Wrong PIN');$('login').classList.add('hide');$('main').classList.remove('hide');
+  tick();loadEdit();loadSt();loadFb();setInterval(tick,5000);setInterval(loadFb,15000)}
+async function tick(){const d=await (await fetch('/api/stats',{headers:H()})).json();
+  $('tot').textContent=`- ${d.students} students, ${d.duplicates_blocked} duplicate scans blocked`;
+  $('stats').innerHTML=d.workshops.map(w=>`<div><b>${esc(w.session)}</b> ${esc(w.name)}<br>
+   Registered ${w.registered}/${w.capacity} &middot; Entered ${w.entered}
+   <div class="bar"><i style="width:${w.capacity?w.registered/w.capacity*100:0}%"></i></div></div>`).join('')}
+const ST_BOOL=['cert_open','cert_requires_feedback'],ST_TXT=['fest_name','college','signatory','signatory_title','public_url'];
+async function loadSt(){const d=await (await fetch('/api/admin/settings',{headers:H()})).json();
+  ST_BOOL.forEach(k=>$('st_'+k).checked=d[k]==='1');ST_TXT.forEach(k=>$('st_'+k).value=d[k]||'');}
+async function saveSt(){const b={};ST_BOOL.forEach(k=>b[k]=$('st_'+k).checked);ST_TXT.forEach(k=>b[k]=$('st_'+k).value);
+  await fetch('/api/admin/settings',{method:'POST',headers:H(),body:JSON.stringify(b)});alert('Saved')}
+async function loadFb(){const d=await (await fetch('/api/admin/feedback',{headers:H()})).json();
+  const f=v=>v==null?'-':v;
+  $('fb').innerHTML=d.map(w=>`<div style="margin-bottom:10px"><b>${esc(w.session)}</b> ${esc(w.name)}<br>
+    ${w.responses}/${w.attended} responded &middot; Overall <b>${f(w.overall)}</b> &middot; Content ${f(w.content)} &middot; Trainer ${f(w.speaker)} &middot; Recommend ${w.recommend_pct==null?'-':w.recommend_pct+'%'}
+    ${w.comments.map(c=>`<div style="font-size:13px;color:#556;margin:3px 0 0 8px">&ldquo;${esc(c.liked||c.improve)}&rdquo; (${c.overall}&#9733;)</div>`).join('')}</div>`).join('')}
+async function mailFb(){const j=await (await fetch('/api/admin/mail-feedback',{method:'POST',headers:H()})).json();
+  alert(j.queued+' students will be emailed.'+(j.smtp?'':' (Email is not configured: links are printed in the server console.)'))}
+async function mailCerts(){if(!confirm('Email certificates to everyone currently eligible?'))return;
+  const j=await (await fetch('/api/admin/mail-certificates',{method:'POST',headers:H()})).json();
+  alert(j.queued+' certificates will be emailed.'+(j.smtp?'':' (Email is not configured.)'))}
+let WSL=[];
+async function loadEdit(){
+  const d=await (await fetch('/api/stats',{headers:H()})).json();WSL=d.workshops;
+  $('edit').innerHTML=WSL.map(w=>{const wid=esc(w.id);return `<div class="row"><b>${wid}</b>
+    <input type="text" id="n_${wid}" value="${esc(w.name)}" style="flex:1;min-width:200px">
+    <select id="s_${wid}"><option ${w.session=='FN'?'selected':''}>FN</option><option ${w.session=='AN'?'selected':''}>AN</option></select>
+    <input type="number" id="c_${wid}" value="${Number(w.capacity)}" style="width:80px" title="Seats">
+    <button onclick="saveW('${wid}')">Save</button></div>`;}).join('');
+  const opts=WSL.map(w=>`<option value="${esc(w.id)}">${esc(w.id)} (${esc(w.session)})</option>`).join('');
+  $('sa').innerHTML=opts;$('sb').innerHTML=opts;if(WSL.length>1)$('sb').selectedIndex=WSL.length-1;
+}
+async function saveW(id,force=false){
+  const body={id,name:$('n_'+id).value,session:$('s_'+id).value,capacity:$('c_'+id).value,force,notify:$('notify').checked};
+  const r=await fetch('/api/admin/workshop',{method:'POST',headers:H(),body:JSON.stringify(body)});const j=await r.json();
+  if(r.ok){alert('Saved'+(j.dropped?` (${j.dropped} students lost this workshop because they already had one in that session)`:''));loadEdit();tick();return}
+  let c=null;try{c=JSON.parse(j.detail)}catch(e){}
+  if(c&&c.clash){if(confirm(`${c.clash} students registered for ${id} already have another workshop in ${body.session}:\n${c.names.join('\n')}\n\nMoving it will REMOVE ${id} from them (they keep the other one). Continue?`))saveW(id,true);return}
+  alert(j.detail)
+}
+async function swap(){const r=await fetch('/api/admin/swap',{method:'POST',headers:H(),body:JSON.stringify({a:$('sa').value,b:$('sb').value,notify:$('notify').checked})});
+  const j=await r.json();if(!r.ok)return alert(j.detail);alert('Swapped');loadEdit();tick()}
+async function find(){const d=await (await fetch('/api/search?q='+encodeURIComponent($('q').value),{headers:H()})).json();
+  $('res').innerHTML=d.map(s=>`<div class="row"><span><b>${esc(s.name)}</b> (${esc(s.roll)})<br>
+   ${s.workshops.map(w=>`${esc(w.session)}: ${esc(w.name.split(' - ')[0])} ${s.entered.includes(w.id)?'(entered)':''}`).join(' | ')}</span>
+   <span>${s.workshops.filter(w=>!s.entered.includes(w.id)).map(w=>
+     `<button data-p="${esc(s.pass_id)}" data-w="${esc(w.id)}" onclick="man(this.dataset.p,this.dataset.w)">Admit ${esc(w.id)}</button>`).join(' ')}
+     <button data-p="${esc(s.pass_id)}" data-n="${esc(s.name)} (${esc(s.roll)})" onclick="delStu(this.dataset.p,this.dataset.n)" style="background:#d12f2f">Delete</button></span></div>`).join('')||'No match'}
+async function man(p,w){if(!confirm('Admit manually? This is logged.'))return;
+  const r=await (await fetch('/api/manual',{method:'POST',headers:H(),body:JSON.stringify({pass_id:p,workshop_id:w,staff:'admin'})})).json();
+  alert(r.status+': '+r.msg);find();tick()}
+async function delStu(p,label){if(!confirm(`Delete ${label}?\nThis removes their registration, check-ins, and feedback and frees their seat(s).`))return;
+  const r=await fetch('/api/admin/student/'+encodeURIComponent(p),{method:'DELETE',headers:H()});
+  if(!r.ok){const j=await r.json();return alert(j.detail||'Delete failed')}
+  find();tick();loadFb()}
+</script></div></body></html>

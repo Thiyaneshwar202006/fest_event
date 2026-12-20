@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fest Registration</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#f3f4f8;margin:0;padding:16px;color:#1b1d2a}
+.card{max-width:480px;margin:0 auto;background:#fff;border-radius:14px;padding:22px;box-shadow:0 2px 12px #0001}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:20px 0 8px}p.sub{color:#667;margin:0 0 14px;font-size:14px}
+label{display:block;font-size:13px;margin:10px 0 3px;color:#445}
+input,select{width:100%;padding:11px;border:1px solid #ccd;border-radius:8px;font-size:16px}
+.opt{display:flex;gap:10px;align-items:flex-start;border:1px solid #ccd;border-radius:8px;padding:10px;margin:6px 0;cursor:pointer}
+.opt input{width:auto;margin-top:3px}.opt.full{opacity:.45;cursor:not-allowed;background:#f0f0f0}
+.opt small{display:block;color:#667}
+button{width:100%;padding:13px;border:0;border-radius:10px;background:#3b4cca;color:#fff;font-size:16px;margin-top:18px;cursor:pointer}
+button.alt{background:#e8eaf6;color:#3b4cca}
+.err{background:#fde8e8;color:#a11;padding:10px;border-radius:8px;margin-top:12px;font-size:14px;display:none}
+.pass{text-align:center}.pass img{width:260px;height:260px}.pass .n{font-size:20px;font-weight:700}
+.pass .w{background:#eef;border-radius:8px;padding:8px;margin:6px 0;font-size:14px}
+a.link{color:#3b4cca;font-size:14px;cursor:pointer;text-decoration:underline}
+.hide{display:none}
+</style></head><body>
+<div class="card" id="form">
+  <h1>Tech Fest Registration</h1>
+  <p class="sub">Pick one workshop per session. Seats are limited per workshop. You'll get a personal QR pass.</p>
+  <label>Full name</label><input id="name" autocomplete="name">
+  <label>Roll number</label><input id="roll">
+  <label>Email</label><input id="email" type="email" autocomplete="email">
+  <label>Phone</label><input id="phone" type="tel" autocomplete="tel">
+  <label>Department</label><input id="dept">
+  <label>Year</label>
+  <select id="year"><option>1</option><option>2</option><option>3</option><option>4</option></select>
+  <h2>Forenoon (FN) workshops - pick one</h2><div id="FN"></div>
+  <h2>Afternoon (AN) workshops - pick one</h2><div id="AN"></div>
+  <div class="err" id="err"></div>
+  <button id="go">Send verification code</button>
+  <p style="text-align:center;margin-top:16px"><a class="link" onclick="toggle()">Already registered? Get my pass again</a></p>
+</div>
+
+<div class="card hide" id="otp">
+  <h1>Verify your email</h1>
+  <p class="sub" id="otpmsg"></p>
+  <label>6-digit code</label><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="font-size:24px;letter-spacing:8px;text-align:center">
+  <div class="err" id="err3"></div>
+  <button id="vgo">Verify &amp; get my QR</button>
+  <button class="alt" id="resend">Send the code again</button>
+  <p style="text-align:center;margin-top:12px"><a class="link" onclick="back()">Change my details</a></p>
+</div>
+
+<div class="card hide" id="retr">
+  <h1>Get my pass</h1>
+  <label>Roll number</label><input id="r_roll">
+  <label>Phone (used while registering)</label><input id="r_phone" type="tel">
+  <div class="err" id="err2"></div>
+  <button id="rgo">Show my pass</button>
+  <p style="text-align:center;margin-top:16px"><a class="link" onclick="toggle()">Back to registration</a></p>
+</div>
+
+<div class="card pass hide" id="pass">
+  <h1>Your entry pass</h1>
+  <img id="qr" alt="QR">
+  <div class="n" id="pname"></div><div id="proll" class="sub"></div>
+  <div id="pws"></div>
+  <p class="sub">Show this QR at the auditorium door. It admits you once per workshop. Don't share it - the first scan wins.</p>
+  <a id="dl" download="fest-pass.png"><button>Download pass</button></a>
+  <a id="myl"><button class="alt">Feedback &amp; certificate (after the workshop)</button></a>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const choice={FN:null,AN:null};
+function toggle(){$('form').classList.toggle('hide');$('retr').classList.toggle('hide')}
+async function load(){
+  const ws=await (await fetch('/api/workshops')).json();
+  for(const s of ['FN','AN']){
+    $(s).innerHTML='';
+    ws.filter(w=>w.session===s).forEach(w=>{
+      const left=w.capacity-w.taken;
+      const d=document.createElement('label');d.className='opt'+(w.full?' full':'');
+      d.innerHTML=`<input type="radio" name="${esc(s)}" value="${esc(w.id)}" ${w.full?'disabled':''}>
+        <span>${esc(w.name)}<small>${w.full?'FULL':left+' seats left'}</small></span>`;
+      $(s).appendChild(d);
+    });
+  }
+}
+function showErr(el,m){el.textContent=m;el.style.display='block'}
+async function showPass(tok){
+  const r=await fetch('/api/pass/'+encodeURIComponent(tok));
+  if(!r.ok)return;
+  const p=await r.json();
+  history.replaceState(null,'','/?t='+encodeURIComponent(p.token));
+  $('qr').src='/qr/'+encodeURIComponent(p.token)+'.png';
+  $('dl').href='/qr/'+encodeURIComponent(p.token)+'.png';$('myl').href='/my?t='+encodeURIComponent(p.token);
+  $('pname').textContent=p.name;$('proll').textContent=p.roll+(p.dept?' - '+p.dept:'');
+  $('pws').innerHTML=p.workshops.map(w=>`<div class="w"><b>${esc(w.session)}</b> &middot; ${esc(w.name)}</div>`).join('');
+  $('form').classList.add('hide');$('retr').classList.add('hide');$('pass').classList.remove('hide');
+}
+let LAST=null;
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+function back(){$('otp').classList.add('hide');$('form').classList.remove('hide');load()}
+async function start(){
+  const r=await post('/api/register/start',LAST);const j=await r.json();
+  if(!r.ok){const m=typeof j.detail==='string'?j.detail:'Something went wrong';
+    if($('otp').classList.contains('hide')){showErr($('err'),m);load()}else showErr($('err3'),m);return false}
+  $('otpmsg').textContent='We sent a 6-digit code to '+j.email+'. It is valid for 10 minutes.'+(j.dev?' (Email is not configured on this server - the code is shown in the organizer\'s console.)':'');
+  $('form').classList.add('hide');$('otp').classList.remove('hide');$('err3').style.display='none';return true
+}
+$('go').onclick=async()=>{
+  $('err').style.display='none';
+  LAST={name:$('name').value,roll:$('roll').value,email:$('email').value,phone:$('phone').value,
+    dept:$('dept').value,year:$('year').value,
+    choices:{FN:(document.querySelector('input[name=FN]:checked')||{}).value,
+             AN:(document.querySelector('input[name=AN]:checked')||{}).value}};
+  $('go').disabled=true;await start();$('go').disabled=false;
+};
+$('resend').onclick=async()=>{if(await start())showErr($('err3'),'A new code has been sent.')};
+$('vgo').onclick=async()=>{
+  const r=await post('/api/register/verify',{email:LAST.email,code:$('code').value});const j=await r.json();
+  if(!r.ok)return showErr($('err3'),j.detail);
+  $('otp').classList.add('hide');showPass(j.token);
+};
+$('rgo').onclick=async()=>{
+  const r=await fetch('/api/retrieve',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({roll:$('r_roll').value,phone:$('r_phone').value})});
+  const j=await r.json();
+  if(!r.ok)return showErr($('err2'),j.detail);
+  showPass(j.token);
+};
+load();
+const q=new URLSearchParams(location.search).get('t');if(q)showPass(q);
+</script></body></html>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Door Scanner</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#12141f;color:#fff}
+.wrap{max-width:520px;margin:0 auto;padding:14px}
+input,select,button{width:100%;padding:12px;border-radius:8px;border:0;font-size:16px;margin:5px 0}
+button{background:#3b4cca;color:#fff}button.alt{background:#2a2e45}
+#bar{display:flex;justify-content:space-between;font-size:13px;padding:6px 10px;border-radius:8px;background:#1f8f4e;margin-bottom:8px}
+#bar.off{background:#c77700}
+#reader{width:100%;border-radius:10px;overflow:hidden;background:#000;min-height:200px}
+#res{margin-top:10px;border-radius:14px;padding:22px;text-align:center;display:none}
+#res .big{font-size:38px;font-weight:800}#res .nm{font-size:22px;margin-top:6px}#res .m{margin-top:6px;opacity:.95}
+.OK{background:#1f9d55}.USED{background:#d12f2f}.WRONG,.DENIED,.INVALID{background:#d9822b}
+.hide{display:none}.small{font-size:12px;opacity:.7}
+</style></head><body><div class="wrap">
+
+<div id="login">
+  <h2>Staff scanner</h2>
+  <input id="staff" placeholder="Your name">
+  <input id="pin" type="password" placeholder="Staff PIN" inputmode="numeric">
+  <select id="ws"></select>
+  <button id="start">Start scanning</button>
+  <p class="small">Choose the workshop for the door you are standing at.</p>
+</div>
+
+<div id="main" class="hide">
+  <div id="bar"><span id="mode">ONLINE</span><span id="info"></span></div>
+  <div id="reader"></div>
+  <div id="res"><div class="big"></div><div class="nm"></div><div class="m"></div></div>
+  <input id="code" placeholder="Camera trouble? Type token (e.g. PABC123X.ABCDEFGH)">
+  <button class="alt" id="manual">Check typed code</button>
+  <button class="alt" onclick="location.reload()">Change workshop / logout</button>
+  <p class="small" id="queue"></p>
+</div>
+
+<script src="/static/html5-qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S={staff:'',pin:'',wid:'',roster:{},used:new Set(),queue:[],online:true};
+const KEY='festq';
+
+fetch('/api/workshops').then(r=>r.json()).then(ws=>{
+  $('ws').innerHTML=ws.map(w=>`<option value="${esc(w.id)}">${esc(w.session)} - ${esc(w.name)}</option>`).join('');
+});
+
+function save(){localStorage.setItem(KEY+S.wid,JSON.stringify({used:[...S.used],queue:S.queue,roster:S.roster}))}
+function load(){const d=JSON.parse(localStorage.getItem(KEY+S.wid)||'{}');
+  S.used=new Set(d.used||[]);S.queue=d.queue||[];S.roster=d.roster||{}}
+
+function setMode(on){S.online=on;$('bar').className=on?'':'off';
+  $('mode').textContent=on?'ONLINE':'OFFLINE MODE - scans saved on this phone';
+  $('info').textContent=Object.keys(S.roster).length+' registered';
+  $('queue').textContent=S.queue.length?S.queue.length+' offline entries waiting to sync':''}
+
+async function api(path,opt={}){
+  const c=new AbortController();const t=setTimeout(()=>c.abort(),3500);
+  try{const r=await fetch(path,{...opt,signal:c.signal,headers:{'Content-Type':'application/json','X-Pin':S.pin}});
+    clearTimeout(t);if(r.status===401)throw new Error('PIN');return await r.json()}
+  finally{clearTimeout(t)}
+}
+
+async function refresh(){
+  try{const d=await api('/api/roster/'+S.wid);
+    S.roster=d.students;d.used.forEach(u=>S.used.add(u));save();setMode(true);
+    if(S.queue.length)await syncQ()}
+  catch(e){setMode(false)}
+}
+async function syncQ(){
+  if(!S.queue.length)return;
+  try{const d=await api('/api/sync',{method:'POST',body:JSON.stringify({staff:S.staff,entries:S.queue})});
+    S.queue=[];save();setMode(true);
+    if(d.conflicts.length)alert('Sync conflicts (check these students):\n'+d.conflicts.map(c=>c.name+': '+c.msg).join('\n'))}
+  catch(e){}
+}
+
+function show(r){
+  const el=$('res');el.style.display='block';el.className=r.status;
+  el.querySelector('.big').textContent={OK:'ADMIT',USED:'ALREADY USED',WRONG:'WRONG WORKSHOP',DENIED:'NOT REGISTERED',INVALID:'INVALID'}[r.status]||r.status;
+  el.querySelector('.nm').textContent=r.name?(r.name+(r.roll?' ('+r.roll+')':'')):'';
+  el.querySelector('.m').textContent=r.msg||'';
+  if(navigator.vibrate)navigator.vibrate(r.status==='OK'?60:[120,60,120]);
+}
+
+let last='',lastT=0,busy=false;
+async function handle(tok){
+  tok=tok.trim().toUpperCase();
+  if(busy||(tok===last&&Date.now()-lastT<3000))return;
+  busy=true;last=tok;lastT=Date.now();
+  try{
+    let r;
+    try{r=await api('/api/scan',{method:'POST',body:JSON.stringify({token:tok,workshop_id:S.wid,staff:S.staff})});
+      setMode(true);if(r.status==='OK'){S.used.add(tok);save()}}
+    catch(e){ // laptop unreachable -> decide locally and queue
+      if(e.message==='PIN'){alert('Wrong PIN');location.reload();return}
+      setMode(false);
+      const st=S.roster[tok];
+      if(!st)r={status:'INVALID',msg:'Not on this workshop list (offline check)'};
+      else if(S.used.has(tok))r={status:'USED',msg:'Already entered (seen on this phone)',...st};
+      else{S.used.add(tok);S.queue.push({token:tok,workshop_id:S.wid,ts:Date.now()});save();setMode(false);r={status:'OK',msg:'Admit (offline)',...st}}
+    }
+    show(r);
+  }finally{busy=false}
+}
+
+$('start').onclick=async()=>{
+  S.staff=$('staff').value.trim()||'staff';S.pin=$('pin').value;S.wid=$('ws').value;load();
+  try{const t=await fetch('/api/pincheck',{headers:{'X-Pin':S.pin}});if(t.status===401)return alert('Wrong PIN')}
+  catch(e){}
+  $('login').classList.add('hide');$('main').classList.remove('hide');
+  await refresh();setMode(S.online);
+  setInterval(refresh,15000);
+  const q=new Html5Qrcode('reader');
+  q.start({facingMode:'environment'},{fps:10,qrbox:240},handle,()=>{}).catch(e=>{
+    $('reader').innerHTML='<p style="padding:14px">Camera blocked. Use https:// and allow camera, or type the code below.</p>'});
+};
+$('manual').onclick=()=>{handle($('code').value);$('code').value=''};
+</script></div></body></html>
